@@ -272,3 +272,30 @@ AUTH_PROVIDER=fake
 - Riferirsi a `CONTEXT.md` per decisioni architetturali già prese
 - Riferirsi a `REQUIREMENTS.md` per scope e priorità feature
 - Dominio produzione: `https://cvapp.mashfrogcloud.com`
+
+---
+
+## Git — Repository e Branch
+
+| Remote | URL | Uso |
+|--------|-----|-----|
+| `origin` | `git@git.repo.mashfrog.com:mashfrog-solutions/cvmanagement.git` | **repo principale** (GitLab aziendale) |
+| `github` | `https://github.com/COMPARG1976/cv-management.git` | archivio personale (backup) |
+
+### Regola branch — OBBLIGATORIA
+> **⛔ Claude Code NON deve mai pushare su `master`.**
+> Tutto il lavoro va sul branch `dev/claude`.
+> Solo Giuseppe Comparetti (maintainer) può fare merge su `master`.
+
+```bash
+# Branch di lavoro di default
+git checkout dev/claude
+
+# Push corretto
+git push origin dev/claude   # ← sempre e solo questo
+
+# MAI
+git push origin master       # ← vietato
+```
+
+L'SSH key dedicata è in `~/.ssh/gitlab_mashfrog` (già configurata in `~/.ssh/config`).
