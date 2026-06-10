@@ -1,9 +1,60 @@
 """
 Analisi AI del CV e generazione suggerimenti di miglioramento.
+Provider selezionabile via variabile d'ambiente AI_PROVIDER.
 """
 import json
 from openai import AsyncOpenAI
+from anthropic import AsyncAnthropic
 
+# ── Schema condiviso ──────────────────────────────────────────────────────────
+_SUGGESTIONS_SCHEMA_PROPERTIES = {
+    "overall_score": {
+        "type": "number",
+        "description": "Punteggio qualita CV da 0 a 100",
+    },
+    "summary": {
+        "type": "string",
+        "description": "Commento generale sintetico sul CV (2-3 frasi)",
+    },
+    "suggestions": {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "section": {
+                    "type": "string",
+                    "description": "Sezione CV: profile | skills | experiences | certifications | educations | languages",
+                },
+                "type": {
+                    "type": "string",
+                    "description": "Tipo suggerimento: expand_description | missing_data | add_skill | add_certification | update_cert_code | add_language",
+                },
+                "priority": {
+                    "type": "string",
+                    "description": "Priorita: HIGH | MEDIUM | LOW",
+                },
+                "title": {
+                    "type": "string",
+                    "description": "Titolo breve del suggerimento (max 80 caratteri)",
+                },
+                "description": {
+                    "type": "string",
+                    "description": "Spiegazione dettagliata del suggerimento con esempio concreto",
+                },
+                "item_ref": {
+                    "type": ["string", "null"],
+                    "description": "Riferimento all'elemento specifico (es. nome azienda, nome certificazione)",
+                },
+            },
+            "required": ["section", "type", "priority", "title", "description", "item_ref"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+_SUGGESTIONS_REQUIRED = ["overall_score", "summary", "suggestions"]
+
+# ── OpenAI: response_format JSON schema ───────────────────────────────────────
 CV_SUGGESTIONS_SCHEMA = {
     "type": "json_schema",
     "json_schema": {
@@ -11,56 +62,25 @@ CV_SUGGESTIONS_SCHEMA = {
         "strict": True,
         "schema": {
             "type": "object",
-            "properties": {
-                "overall_score": {
-                    "type": "number",
-                    "description": "Punteggio qualita CV da 0 a 100"
-                },
-                "summary": {
-                    "type": "string",
-                    "description": "Commento generale sintetico sul CV (2-3 frasi)"
-                },
-                "suggestions": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "section": {
-                                "type": "string",
-                                "description": "Sezione CV: profile | skills | experiences | certifications | educations | languages"
-                            },
-                            "type": {
-                                "type": "string",
-                                "description": "Tipo suggerimento: expand_description | missing_data | add_skill | add_certification | update_cert_code | add_language"
-                            },
-                            "priority": {
-                                "type": "string",
-                                "description": "Priorita: HIGH | MEDIUM | LOW"
-                            },
-                            "title": {
-                                "type": "string",
-                                "description": "Titolo breve del suggerimento (max 80 caratteri)"
-                            },
-                            "description": {
-                                "type": "string",
-                                "description": "Spiegazione dettagliata del suggerimento con esempio concreto"
-                            },
-                            "item_ref": {
-                                "type": ["string", "null"],
-                                "description": "Riferimento all'elemento specifico (es. nome azienda, nome certificazione)"
-                            }
-                        },
-                        "required": ["section", "type", "priority", "title", "description", "item_ref"],
-                        "additionalProperties": False
-                    }
-                }
-            },
-            "required": ["overall_score", "summary", "suggestions"],
-            "additionalProperties": False
-        }
-    }
+            "properties": _SUGGESTIONS_SCHEMA_PROPERTIES,
+            "required": _SUGGESTIONS_REQUIRED,
+            "additionalProperties": False,
+        },
+    },
 }
 
+# ── Anthropic: tool definition ────────────────────────────────────────────────
+CV_SUGGESTIONS_TOOL = {
+    "name": "cv_suggestions",
+    "description": "Analizza il CV e produci un punteggio di qualità e suggerimenti concreti di miglioramento.",
+    "input_schema": {
+        "type": "object",
+        "properties": _SUGGESTIONS_SCHEMA_PROPERTIES,
+        "required": _SUGGESTIONS_REQUIRED,
+    },
+}
+
+# ── System prompt condiviso ───────────────────────────────────────────────────
 SUGGESTIONS_SYSTEM_PROMPT = """
 Sei un esperto HR e career coach specializzato in CV per professionisti IT del settore consulting.
 Analizza il CV fornito e produci suggerimenti concreti e actionable per migliorarlo.
@@ -98,14 +118,11 @@ Priorita' LOW: ottimizzazioni minori.
 """.strip()
 
 
-async def suggest_improvements(cv_data: dict, api_key: str, model: str = "gpt-4o") -> dict:
-    """
-    Analizza i dati strutturati del CV e restituisce suggerimenti di miglioramento.
-    """
+# ── Provider implementations ──────────────────────────────────────────────────
+
+async def suggest_with_openai(cv_data: dict, api_key: str, model: str = "gpt-4o") -> dict:
     client = AsyncOpenAI(api_key=api_key)
-
     cv_text = json.dumps(cv_data, ensure_ascii=False, indent=2)
-
     response = await client.chat.completions.create(
         model=model,
         messages=[
@@ -116,6 +133,40 @@ async def suggest_improvements(cv_data: dict, api_key: str, model: str = "gpt-4o
         temperature=0.3,
         timeout=60,
     )
+    return json.loads(response.choices[0].message.content)
 
-    content = response.choices[0].message.content
-    return json.loads(content)
+
+async def suggest_with_anthropic(cv_data: dict, api_key: str, model: str = "claude-sonnet-4-6") -> dict:
+    client = AsyncAnthropic(api_key=api_key)
+    cv_text = json.dumps(cv_data, ensure_ascii=False, indent=2)
+    response = await client.messages.create(
+        model=model,
+        max_tokens=4096,
+        system=SUGGESTIONS_SYSTEM_PROMPT,
+        messages=[
+            {"role": "user", "content": f"Analizza questo CV e produci suggerimenti di miglioramento:\n\n{cv_text[:14000]}"},
+        ],
+        tools=[CV_SUGGESTIONS_TOOL],
+        tool_choice={"type": "tool", "name": "cv_suggestions"},
+        timeout=60,
+    )
+    return response.content[0].input
+
+
+# ── Public dispatcher ─────────────────────────────────────────────────────────
+
+async def suggest_cv_improvements(
+    cv_data: dict,
+    provider: str = "openai",
+    openai_api_key: str = "",
+    openai_model: str = "gpt-4o",
+    anthropic_api_key: str = "",
+    anthropic_model: str = "claude-sonnet-4-6",
+) -> dict:
+    if provider == "anthropic":
+        return await suggest_with_anthropic(cv_data, anthropic_api_key, anthropic_model)
+    return await suggest_with_openai(cv_data, openai_api_key, openai_model)
+
+
+# Backward-compat alias (usato da vecchio codice)
+suggest_improvements = suggest_cv_improvements
